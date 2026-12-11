@@ -1,4 +1,5 @@
 const ADMIN_TOKEN_KEY = 'emotiq_super_admin_token';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function getAdminToken() {
   return localStorage.getItem(ADMIN_TOKEN_KEY) || '';
@@ -23,7 +24,15 @@ async function request(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const url = `${API_BASE}${path}`;
+  const res = await fetch(url, { ...options, headers });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Backend API unreachable. Set VITE_API_URL to your deployed backend URL.'
+    );
+  }
+
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {

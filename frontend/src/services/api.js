@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'emotiq_auth_token';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -23,7 +24,15 @@ async function request(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const url = `${API_BASE}${path}`;
+  const res = await fetch(url, { ...options, headers });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Backend API unreachable. If running on Cloudflare, deploy the backend and set VITE_API_URL.'
+    );
+  }
+
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
