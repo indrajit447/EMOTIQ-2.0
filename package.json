@@ -9,6 +9,7 @@
     "dev:admin": "npm --prefix admin run dev",
     "dev:all": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:admin\"",
     "build": "npm --prefix frontend run build && npm --prefix admin run build",
+    "build:cf": "node scripts/build-cf.mjs",
     "build:frontend": "npm --prefix frontend run build",
     "build:admin": "npm --prefix admin run build",
     "lint": "npm --prefix frontend run lint && npm --prefix admin run lint"
