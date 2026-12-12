@@ -62,7 +62,7 @@ function generateSixDigitCode() {
 }
 
 function isDevMailerFallback() {
-  return !(process.env.SMTP_HOST || '').trim() && process.env.NODE_ENV !== 'production';
+  return !(process.env.BREVO_API_KEY || '').trim() && process.env.NODE_ENV !== 'production';
 }
 
 router.post('/register', validateBody(registerSchema), async (req, res) => {

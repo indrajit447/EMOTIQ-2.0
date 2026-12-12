@@ -32,7 +32,7 @@
 ### Security & Infrastructure (`backend/`)
 - **`httpOnly` Cookie Auth + Refresh Rotation:** Short-lived `15m` JWT access cookies paired with `7d` rotating SHA-256 hashed refresh tokens in MongoDB (`RefreshToken` TTL collection).
 - **Hardened API:** `bcryptjs` (12 rounds), `helmet`, `cookie-parser`, `zod` schema validation across all routes, and Redis-backed rate limiting (with automatic in-memory fallback).
-- **Password Recovery:** 6-digit SHA-256 hashed reset codes (`15m` expiry) via Nodemailer SMTP (or dev console preview when `SMTP_HOST` is blank), revoking all active sessions on reset.
+- **Password Recovery:** 6-digit SHA-256 hashed reset codes (`15m` expiry) via Brevo transactional email API (or dev console preview when `BREVO_API_KEY` is blank), revoking all active sessions on reset.
 
 ---
 
@@ -170,7 +170,7 @@ See [`backend/.env.example`](backend/.env.example) for the complete template:
 | `COOKIE_CROSS_SITE` | Prod | Set `true` when frontend & backend are on different HTTPS domains |
 | `TMDB_API_KEY` / `TMDB_ACCESS_TOKEN` | No | Free key/token from [TMDB API Settings](https://www.themoviedb.org/settings/api) for 1M+ movies (falls back to TVMaze if blank) |
 | `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | No | Optional free LLM keys (falls back to keyless Pollinations Live AI) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | No | SMTP settings for password reset emails (logs reset codes in dev console if blank) |
+| `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | No | Brevo API key & sender details for password reset emails (logs reset codes in dev console if blank) |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Yes | Auto-seeded Super Admin credentials on first backend startup |
 
 Frontend & Admin builds also accept `VITE_API_URL` (see [`frontend/.env.example`](frontend/.env.example) and [`admin/.env.example`](admin/.env.example)) when deployed separately from the backend.
