@@ -764,3 +764,139 @@ code {
   }
   .mobile-tab.active { color: var(--cyan); background: rgba(56, 189, 248, 0.12); }
 }
+
+
+/* 2FA Setup Modal & QR Framing */
+
+.twofa-modal {
+  max-width: 460px;
+}
+
+.twofa-btn {
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.qr-box {
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: white;
+  border-radius: 12px;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.qr-box img {
+  width: 176px;
+  height: 176px;
+  display: block;
+}
+
+.secret-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.secret-box code {
+  font-size: 12px;
+  letter-spacing: 1px;
+  word-break: break-all;
+}
+
+
+/* User Token & Sessions Modal */
+
+.sessions-modal {
+  max-width: 580px;
+}
+
+.token-policy-box {
+  background: #0b1120;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 16px;
+}
+
+.session-row {
+  background: #0b1120;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.session-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+
+/* Admin Forgot Password & Recovery */
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cyan);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0;
+}
+
+.info-box {
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.dev-hint-box {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px dashed rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.error-recovery-link {
+  margin-top: 8px;
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  background: rgba(15, 23, 42, 0.7);
+  color: #fecdd3;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-block;
+}

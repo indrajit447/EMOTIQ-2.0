@@ -1,11 +1,22 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { z } from 'zod';
 import { SavedItem } from '../models/SavedItem.js';
 import { requireAuth } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
 import { cacheDel } from '../db/redis.js';
 
 const router = Router();
-const VALID_TYPES = new Set(['movie', 'book', 'music']);
+
+const saveItemSchema = z.object({
+  itemType: z.enum(['movie', 'book', 'music']),
+  externalId: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1).max(300),
+  subtitle: z.string().trim().max(300).default(''),
+  imageUrl: z.string().trim().max(500).default(''),
+  moodTag: z.string().trim().max(40).default(''),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+});
 
 function formatItem(doc) {
   return {
@@ -33,22 +44,9 @@ router.get('/', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/', requireAuth, async (req, res) => {
+router.post('/', requireAuth, validateBody(saveItemSchema), async (req, res) => {
   try {
-    const itemType = String(req.body?.itemType || '').trim();
-    const externalId = String(req.body?.externalId || '').trim().slice(0, 160);
-    const title = String(req.body?.title || '').trim();
-    const subtitle = String(req.body?.subtitle || '').trim();
-    const imageUrl = String(req.body?.imageUrl || '').trim();
-    const moodTag = String(req.body?.moodTag || '').trim();
-    const metadata = req.body?.metadata && typeof req.body.metadata === 'object'
-      ? req.body.metadata
-      : {};
-
-    if (!VALID_TYPES.has(itemType) || !externalId || !title) {
-      return res.status(400).json({ error: 'Valid itemType, externalId, and title are required.' });
-    }
-
+    const { itemType, externalId, title, subtitle, imageUrl, moodTag, metadata } = req.body;
     const updated = await SavedItem.findOneAndUpdate(
       { userId: req.user.id, item_type: itemType, external_id: externalId },
       {

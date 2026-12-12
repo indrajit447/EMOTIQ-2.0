@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { adminApi } from '../services/adminApi';
 
 export function UsersView({
   users,
@@ -8,8 +9,38 @@ export function UsersView({
   onChangeFilters,
   onUpdateUser,
   onDeleteUser,
+  notify,
+  onRefreshUsers,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [sessionModal, setSessionModal] = useState(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+
+  async function openSessions(user) {
+    setSessionLoading(true);
+    setSessionModal({ user, sessions: [], tokenPolicy: null });
+    try {
+      const res = await adminApi.getUserSessions(user.id);
+      setSessionModal(res);
+    } catch (err) {
+      notify?.(err.message || 'Could not load user sessions.', 'error');
+      setSessionModal(null);
+    } finally {
+      setSessionLoading(false);
+    }
+  }
+
+  async function handleRevokeAll(userId) {
+    try {
+      const res = await adminApi.revokeUserSessions(userId);
+      notify?.(`Revoked ${res.revokedCount} active refresh token(s).`, 'success');
+      const updated = await adminApi.getUserSessions(userId);
+      setSessionModal(updated);
+      onRefreshUsers?.();
+    } catch (err) {
+      notify?.(err.message || 'Could not revoke sessions.', 'error');
+    }
+  }
 
   return (
     <div className="view-stack">
@@ -56,9 +87,9 @@ export function UsersView({
                 <th>User</th>
                 <th>Role</th>
                 <th>Status</th>
+                <th>Tokens</th>
                 <th>Scans</th>
                 <th>Saved</th>
-                <th>AI Chats</th>
                 <th>Last Mood</th>
                 <th>Joined</th>
                 <th className="align-right">Actions</th>
@@ -113,15 +144,24 @@ export function UsersView({
                           {u.status}
                         </span>
                       </td>
+                      <td>
+                        <span className="chip chip-cyan">{u.activeSessions ?? 0} active</span>
+                      </td>
                       <td className="num">{u.emotionCount}</td>
                       <td className="num">{u.savedCount}</td>
-                      <td className="num">{u.aiCount}</td>
                       <td>{u.lastMood || '—'}</td>
                       <td className="muted-cell">
                         {new Date(u.created_at).toLocaleDateString()}
                       </td>
                       <td className="align-right">
                         <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-ghost"
+                            onClick={() => openSessions(u)}
+                          >
+                            Tokens
+                          </button>
                           <button
                             type="button"
                             className="btn btn-xs btn-ghost"
@@ -164,6 +204,81 @@ export function UsersView({
           </table>
         </div>
       </section>
+
+      {sessionModal && (
+        <div className="modal-backdrop" onClick={() => setSessionModal(null)} role="presentation">
+          <div className="confirm-modal sessions-modal" onClick={(e) => e.stopPropagation()} role="dialog">
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">USER ACCESS &amp; REFRESH TOKENS</span>
+                <h3>{sessionModal.user.name}</h3>
+                <small className="muted-cell">{sessionModal.user.email}</small>
+              </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setSessionModal(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            {sessionModal.tokenPolicy && (
+              <div className="token-policy-box">
+                <div>
+                  <strong>Access Token:</strong> {sessionModal.tokenPolicy.accessTtl}
+                </div>
+                <div>
+                  <strong>Refresh Token:</strong> {sessionModal.tokenPolicy.refreshTtl}
+                </div>
+              </div>
+            )}
+
+            {sessionLoading ? (
+              <p className="muted-note">Loading sessions...</p>
+            ) : sessionModal.sessions.length === 0 ? (
+              <p className="muted-note">No refresh token sessions recorded for this user yet.</p>
+            ) : (
+              <div className="sessions-list">
+                {sessionModal.sessions.map((s) => (
+                  <div className="session-row" key={s.id}>
+                    <div>
+                      <div className="session-top">
+                        <span className={`chip ${s.active ? 'chip-emerald' : 'chip-slate'}`}>
+                          {s.active ? 'ACTIVE' : 'REVOKED/EXPIRED'}
+                        </span>
+                        <span className="chip chip-indigo">{s.scope}</span>
+                        <code>{s.tokenHashPreview}</code>
+                      </div>
+                      <small className="muted-cell">
+                        {s.userAgent.slice(0, 64)} · Expires{' '}
+                        {new Date(s.expiresAt).toLocaleString()}
+                      </small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setSessionModal(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-solid"
+                onClick={() => handleRevokeAll(sessionModal.user.id)}
+              >
+                Revoke All Refresh Tokens
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDelete && (
         <div className="modal-backdrop" onClick={() => setConfirmDelete(null)} role="presentation">

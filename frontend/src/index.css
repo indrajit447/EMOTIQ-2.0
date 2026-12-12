@@ -2241,3 +2241,74 @@ footer strong {
   border-radius: 8px;
   text-transform: capitalize;
 }
+
+
+/* Auth Verification, Reset & Dev Hint Styles */
+
+.auth-info-box {
+  background: #effaf5;
+  border: 1px solid #cbead9;
+  color: #1c7350;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.auth-dev-hint {
+  background: #edf5ff;
+  border: 1px dashed #7bb0e8;
+  color: #1f5594;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.auth-links-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.text-link-btn {
+  border: 0;
+  background: transparent;
+  color: #3578d4;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 0;
+}
+
+
+/* Inline Forgot Password & Login Recovery */
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-forgot-btn {
+  font-size: 11px;
+  padding: 0;
+}
+
+.error-recovery-btn {
+  margin-top: 8px;
+  border: 1px solid #eab3ba;
+  background: white;
+  color: #9f2336;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-block;
+}
+
+.error-recovery-btn:hover {
+  background: #fff8f9;
+}

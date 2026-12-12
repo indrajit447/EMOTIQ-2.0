@@ -1,15 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AuthContext } from './authContext';
-import { api, getStoredToken, setStoredToken } from '../services/api';
+import { api } from '../services/api';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(() => Boolean(getStoredToken()));
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = getStoredToken();
-    if (!token) return;
-
     let cancelled = false;
     api
       .getMe()
@@ -17,10 +14,7 @@ export function AuthProvider({ children }) {
         if (!cancelled) setUser(res.user);
       })
       .catch(() => {
-        if (!cancelled) {
-          setStoredToken('');
-          setUser(null);
-        }
+        if (!cancelled) setUser(null);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -33,20 +27,22 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password) => {
     const res = await api.login({ email, password });
-    setStoredToken(res.token);
     setUser(res.user);
     return res.user;
   }, []);
 
   const register = useCallback(async (name, email, password) => {
     const res = await api.register({ name, email, password });
-    setStoredToken(res.token);
     setUser(res.user);
     return res.user;
   }, []);
 
-  const logout = useCallback(() => {
-    setStoredToken('');
+  const logout = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Ignore network error on logout
+    }
     setUser(null);
   }, []);
 

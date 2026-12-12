@@ -1,31 +1,50 @@
-const TOKEN_KEY = 'emotiq_auth_token';
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
-export function getStoredToken() {
-  return localStorage.getItem(TOKEN_KEY) || '';
-}
+let refreshPromise = null;
 
-export function setStoredToken(token) {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
+async function refreshSession() {
+  if (!refreshPromise) {
+    refreshPromise = fetch(`${API_BASE}/api/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
+  return refreshPromise;
 }
 
-async function request(path, options = {}) {
-  const token = getStoredToken();
+const SKIP_REFRESH_PATHS = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/refresh',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+]);
+
+async function request(path, options = {}, hasRetried = false) {
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+
+  if (res.status === 401 && !hasRetried && !SKIP_REFRESH_PATHS.has(path)) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return request(path, options, true);
+    }
   }
 
-  const url = `${API_BASE}${path}`;
-  const res = await fetch(url, { ...options, headers });
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error(
@@ -38,6 +57,7 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const error = new Error(data.error || `Request failed (${res.status})`);
     error.status = res.status;
+    error.data = data;
     throw error;
   }
 
@@ -45,12 +65,25 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
-  login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  register: (payload) =>
+    request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  login: (payload) =>
+    request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
+  logoutAll: () => request('/api/auth/logout-all', { method: 'POST' }),
+  getSessions: () => request('/api/auth/sessions'),
+  forgotPassword: (email) =>
+    request('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (payload) =>
+    request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
   getMe: () => request('/api/auth/me'),
 
   getEmotions: () => request('/api/emotions'),
-  saveEmotion: (payload) => request('/api/emotions', { method: 'POST', body: JSON.stringify(payload) }),
+  saveEmotion: (payload) =>
+    request('/api/emotions', { method: 'POST', body: JSON.stringify(payload) }),
 
   getRecommendations: (mood, intent = 'match', page = 1, query = '') =>
     request(
@@ -58,10 +91,12 @@ export const api = {
     ),
 
   getSaved: () => request('/api/saved'),
-  saveItem: (payload) => request('/api/saved', { method: 'POST', body: JSON.stringify(payload) }),
+  saveItem: (payload) =>
+    request('/api/saved', { method: 'POST', body: JSON.stringify(payload) }),
   removeSaved: (id) => request(`/api/saved/${id}`, { method: 'DELETE' }),
 
   getAiHistory: () => request('/api/ai/history'),
   clearAiHistory: () => request('/api/ai/history', { method: 'DELETE' }),
-  askAiSuggest: (payload) => request('/api/ai/suggest', { method: 'POST', body: JSON.stringify(payload) }),
+  askAiSuggest: (payload) =>
+    request('/api/ai/suggest', { method: 'POST', body: JSON.stringify(payload) }),
 };

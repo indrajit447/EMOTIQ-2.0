@@ -1,16 +1,78 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
+import * as OTPAuth from 'otpauth';
+import QRCode from 'qrcode';
+import { z } from 'zod';
 import { User } from '../models/User.js';
 import { EmotionLog } from '../models/EmotionLog.js';
 import { SavedItem } from '../models/SavedItem.js';
 import { AiMessage } from '../models/AiMessage.js';
-import { requireAuth, requireSuperAdmin, signToken } from '../middleware/auth.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import {
+  COOKIE_NAMES,
+  getCookieOptions,
+  hashOpaqueToken,
+  issueSessionCookies,
+  requireSuperAdmin,
+  revokeRefreshCookie,
+  signPending2faToken,
+  verifyPending2faToken,
+} from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { cacheGet, cacheSet, cacheDel, getCacheStats } from '../db/redis.js';
 import { fetchMoviesForMood } from '../services/moviesApi.js';
 import { fetchBooksForMood } from '../services/booksApi.js';
 
 const router = Router();
+
+const adminLoginLimiter = createRateLimiter({
+  prefix: 'rl:admin_login',
+  windowSeconds: 60,
+  maxRequests: 15,
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Valid email required.'),
+  password: z.string().min(1, 'Password is required.'),
+});
+
+const totpCodeSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit authenticator code.'),
+});
+
+const disable2faSchema = z.object({
+  password: z.string().min(1, 'Current password is required.'),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit authenticator code.'),
+});
+
+const userPatchSchema = z
+  .object({
+    role: z.enum(['user', 'superadmin']).optional(),
+    status: z.enum(['active', 'suspended']).optional(),
+  })
+  .refine((data) => data.role !== undefined || data.status !== undefined, {
+    message: 'Provide role or status to update.',
+  });
+
+const previewSchema = z.object({
+  mood: z.enum(['Happy', 'Calm', 'Sad', 'Stressed', 'Anxious', 'Motivated']).default('Sad'),
+  intent: z.enum(['match', 'lift']).default('lift'),
+  query: z.string().trim().max(120).default(''),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+});
+
+function buildTotp(email, base32Secret) {
+  return new OTPAuth.TOTP({
+    issuer: 'EMOTIQ Super Admin',
+    label: email,
+    algorithm: 'SHA1',
+    digits: 6,
+    period: 30,
+    secret: OTPAuth.Secret.fromBase32(base32Secret),
+  });
+}
 
 function formatAdminUser(doc, stats = {}) {
   return {
@@ -19,6 +81,8 @@ function formatAdminUser(doc, stats = {}) {
     email: doc.email,
     role: doc.role || 'user',
     status: doc.status || 'active',
+    emailVerified: Boolean(doc.emailVerified),
+    twoFactorEnabled: Boolean(doc.twoFactorEnabled),
     created_at: doc.created_at,
     emotionCount: stats.emotionCount || 0,
     savedCount: stats.savedCount || 0,
@@ -29,17 +93,11 @@ function formatAdminUser(doc, stats = {}) {
 }
 
 /**
- * Dedicated Super Admin login endpoint.
+ * Step 1 of Super Admin login (sets httpOnly cookies or pending 2FA cookie).
  */
-router.post('/login', async (req, res) => {
+router.post('/login', adminLoginLimiter, validateBody(loginSchema), async (req, res) => {
   try {
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required.' });
-    }
-
+    const { email, password } = req.body;
     const userDoc = await User.findOne({ email });
     if (!userDoc) {
       return res.status(401).json({ error: 'Invalid credentials.' });
@@ -49,7 +107,6 @@ router.post('/login', async (req, res) => {
     if (!matches) {
       return res.status(401).json({ error: 'Invalid credentials.' });
     }
-
     if (userDoc.status === 'suspended') {
       return res.status(403).json({ error: 'This admin account is suspended.' });
     }
@@ -57,20 +114,188 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ error: 'Access denied. Super Admin privileges required.' });
     }
 
+    if (userDoc.twoFactorEnabled && userDoc.twoFactorSecret) {
+      const pendingToken = signPending2faToken(String(userDoc._id));
+      res.cookie(
+        COOKIE_NAMES.admin2faPending,
+        pendingToken,
+        getCookieOptions(req, 5 * 60 * 1000)
+      );
+      return res.json({
+        requires2fa: true,
+        email: userDoc.email,
+      });
+    }
+
     const user = formatAdminUser(userDoc);
-    const token = signToken(user);
-    return res.json({ user, token });
+    await issueSessionCookies(res, req, user, 'admin');
+    return res.json({ user, requires2fa: false });
   } catch (err) {
     console.error('Admin login error:', err.message);
     return res.status(500).json({ error: 'Admin authentication failed.' });
   }
 });
 
-// All remaining /api/admin routes require valid JWT + superadmin role
-router.use(requireAuth, requireSuperAdmin);
+/**
+ * Step 2 of Super Admin login when 2FA is enabled.
+ */
+router.post('/2fa/verify-login', adminLoginLimiter, validateBody(totpCodeSchema), async (req, res) => {
+  try {
+    const pendingCookie = req.cookies?.[COOKIE_NAMES.admin2faPending];
+    if (!pendingCookie) {
+      return res.status(401).json({ error: '2FA challenge expired. Please log in again.' });
+    }
+
+    const payload = verifyPending2faToken(pendingCookie);
+    const userDoc = await User.findById(payload.id);
+    if (
+      !userDoc ||
+      userDoc.role !== 'superadmin' ||
+      userDoc.status === 'suspended' ||
+      !userDoc.twoFactorEnabled ||
+      !userDoc.twoFactorSecret
+    ) {
+      return res.status(403).json({ error: '2FA verification not allowed.' });
+    }
+
+    const totp = buildTotp(userDoc.email, userDoc.twoFactorSecret);
+    const delta = totp.validate({ token: req.body.code, window: 1 });
+    if (delta === null) {
+      return res.status(401).json({ error: 'Invalid 6-digit authenticator code.' });
+    }
+
+    const clearOpts = getCookieOptions(req, 0);
+    delete clearOpts.maxAge;
+    res.clearCookie(COOKIE_NAMES.admin2faPending, clearOpts);
+
+    const user = formatAdminUser(userDoc);
+    await issueSessionCookies(res, req, user, 'admin');
+    return res.json({ user });
+  } catch (err) {
+    console.error('Admin 2FA verify error:', err.message);
+    return res.status(401).json({ error: 'Invalid or expired 2FA session.' });
+  }
+});
+
+router.post('/refresh', async (req, res) => {
+  try {
+    const rawRefresh = req.cookies?.[COOKIE_NAMES.adminRefresh];
+    if (!rawRefresh) {
+      return res.status(401).json({ error: 'No admin refresh session.' });
+    }
+
+    const tokenHash = hashOpaqueToken(rawRefresh);
+    const tokenDoc = await RefreshToken.findOne({ tokenHash, scope: 'admin' });
+    if (!tokenDoc || tokenDoc.revokedAt || tokenDoc.expiresAt.getTime() < Date.now()) {
+      return res.status(401).json({ error: 'Admin refresh session expired.' });
+    }
+
+    const userDoc = await User.findById(tokenDoc.userId).lean();
+    if (!userDoc || userDoc.role !== 'superadmin' || userDoc.status === 'suspended') {
+      return res.status(403).json({ error: 'Admin privileges unavailable.' });
+    }
+
+    tokenDoc.revokedAt = new Date();
+    await tokenDoc.save();
+
+    const user = formatAdminUser(userDoc);
+    await issueSessionCookies(res, req, user, 'admin');
+    return res.json({ user });
+  } catch (err) {
+    console.error('Admin refresh error:', err.message);
+    return res.status(401).json({ error: 'Admin refresh failed.' });
+  }
+});
+
+router.post('/logout', async (req, res) => {
+  await revokeRefreshCookie(req, res, 'admin');
+  return res.json({ loggedOut: true });
+});
+
+// Protected Super Admin routes
+router.use(requireSuperAdmin);
 
 router.get('/me', (req, res) => {
   return res.json({ user: formatAdminUser(req.adminUser) });
+});
+
+router.post('/2fa/setup', async (req, res) => {
+  try {
+    const userDoc = await User.findById(req.adminUser._id);
+    if (!userDoc) return res.status(404).json({ error: 'Admin account not found.' });
+
+    const secret = new OTPAuth.Secret({ size: 20 });
+    userDoc.twoFactorTempSecret = secret.base32;
+    await userDoc.save();
+
+    const totp = buildTotp(userDoc.email, secret.base32);
+    const otpauthUri = totp.toString();
+    const qrDataUrl = await QRCode.toDataURL(otpauthUri);
+
+    return res.json({
+      qrDataUrl,
+      manualSecret: secret.base32,
+      otpauthUri,
+    });
+  } catch (err) {
+    console.error('2FA setup error:', err.message);
+    return res.status(500).json({ error: 'Failed to generate 2FA setup.' });
+  }
+});
+
+router.post('/2fa/enable', validateBody(totpCodeSchema), async (req, res) => {
+  try {
+    const userDoc = await User.findById(req.adminUser._id);
+    if (!userDoc || !userDoc.twoFactorTempSecret) {
+      return res.status(400).json({ error: 'Start 2FA setup first before verifying.' });
+    }
+
+    const totp = buildTotp(userDoc.email, userDoc.twoFactorTempSecret);
+    const delta = totp.validate({ token: req.body.code, window: 1 });
+    if (delta === null) {
+      return res.status(400).json({ error: 'Invalid 6-digit code. Check your authenticator clock.' });
+    }
+
+    userDoc.twoFactorSecret = userDoc.twoFactorTempSecret;
+    userDoc.twoFactorTempSecret = '';
+    userDoc.twoFactorEnabled = true;
+    await userDoc.save();
+
+    return res.json({ user: formatAdminUser(userDoc), twoFactorEnabled: true });
+  } catch (err) {
+    console.error('2FA enable error:', err.message);
+    return res.status(500).json({ error: 'Failed to enable 2FA.' });
+  }
+});
+
+router.post('/2fa/disable', validateBody(disable2faSchema), async (req, res) => {
+  try {
+    const userDoc = await User.findById(req.adminUser._id);
+    if (!userDoc || !userDoc.twoFactorEnabled) {
+      return res.status(400).json({ error: '2FA is not currently enabled.' });
+    }
+
+    const matches = await bcrypt.compare(req.body.password, userDoc.passwordHash);
+    if (!matches) {
+      return res.status(401).json({ error: 'Incorrect password.' });
+    }
+
+    const totp = buildTotp(userDoc.email, userDoc.twoFactorSecret);
+    const delta = totp.validate({ token: req.body.code, window: 1 });
+    if (delta === null) {
+      return res.status(401).json({ error: 'Invalid 6-digit authenticator code.' });
+    }
+
+    userDoc.twoFactorEnabled = false;
+    userDoc.twoFactorSecret = '';
+    userDoc.twoFactorTempSecret = '';
+    await userDoc.save();
+
+    return res.json({ user: formatAdminUser(userDoc), twoFactorEnabled: false });
+  } catch (err) {
+    console.error('2FA disable error:', err.message);
+    return res.status(500).json({ error: 'Failed to disable 2FA.' });
+  }
 });
 
 router.get('/overview', async (_req, res) => {
@@ -204,7 +429,7 @@ router.get('/users', async (req, res) => {
     if (role === 'user' || role === 'superadmin') filter.role = role;
     if (status === 'active' || status === 'suspended') filter.status = status;
 
-    const [users, emotionStats, savedStats, aiStats] = await Promise.all([
+    const [users, emotionStats, savedStats, aiStats, sessionStats] = await Promise.all([
       User.find(filter).sort({ created_at: -1 }).lean(),
       EmotionLog.aggregate([
         { $sort: { created_at: -1 } },
@@ -219,22 +444,30 @@ router.get('/users', async (req, res) => {
       ]),
       SavedItem.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }]),
       AiMessage.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }]),
+      RefreshToken.aggregate([
+        { $match: { revokedAt: null, expiresAt: { $gt: new Date() } } },
+        { $group: { _id: '$userId', count: { $sum: 1 } } },
+      ]),
     ]);
 
     const emoMap = new Map(emotionStats.map((e) => [String(e._id), e]));
     const savMap = new Map(savedStats.map((s) => [String(s._id), s.count]));
     const aiMap = new Map(aiStats.map((a) => [String(a._id), a.count]));
+    const sessMap = new Map(sessionStats.map((s) => [String(s._id), s.count]));
 
     const formatted = users.map((u) => {
       const uid = String(u._id);
       const emo = emoMap.get(uid);
-      return formatAdminUser(u, {
-        emotionCount: emo?.count || 0,
-        lastMood: emo?.lastMood || null,
-        lastActive: emo?.lastActive || u.created_at,
-        savedCount: savMap.get(uid) || 0,
-        aiCount: aiMap.get(uid) || 0,
-      });
+      return {
+        ...formatAdminUser(u, {
+          emotionCount: emo?.count || 0,
+          lastMood: emo?.lastMood || null,
+          lastActive: emo?.lastActive || u.created_at,
+          savedCount: savMap.get(uid) || 0,
+          aiCount: aiMap.get(uid) || 0,
+        }),
+        activeSessions: sessMap.get(uid) || 0,
+      };
     });
 
     return res.json({ users: formatted });
@@ -244,30 +477,17 @@ router.get('/users', async (req, res) => {
   }
 });
 
-router.patch('/users/:id', async (req, res) => {
+router.patch('/users/:id', validateBody(userPatchSchema), async (req, res) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ error: 'Invalid user id.' });
     }
-
     if (String(req.adminUser._id) === id) {
       return res.status(400).json({ error: 'You cannot demote or suspend your own active session.' });
     }
 
-    const updates = {};
-    if (req.body?.role === 'user' || req.body?.role === 'superadmin') {
-      updates.role = req.body.role;
-    }
-    if (req.body?.status === 'active' || req.body?.status === 'suspended') {
-      updates.status = req.body.status;
-    }
-
-    if (Object.keys(updates).length === 0) {
-      return res.status(400).json({ error: 'No valid updates provided.' });
-    }
-
-    const updated = await User.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
+    const updated = await User.findByIdAndUpdate(id, { $set: req.body }, { new: true }).lean();
     if (!updated) {
       return res.status(404).json({ error: 'User not found.' });
     }
@@ -299,6 +519,7 @@ router.delete('/users/:id', async (req, res) => {
       EmotionLog.deleteMany({ userId: id }),
       SavedItem.deleteMany({ userId: id }),
       AiMessage.deleteMany({ userId: id }),
+      RefreshToken.deleteMany({ userId: id }),
       cacheDel('admin:overview'),
     ]);
 
@@ -306,6 +527,60 @@ router.delete('/users/:id', async (req, res) => {
   } catch (err) {
     console.error('Admin delete user error:', err.message);
     return res.status(500).json({ error: 'Failed to delete user.' });
+  }
+});
+
+router.get('/users/:id/sessions', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: 'Invalid user id.' });
+    }
+    const [userDoc, tokens] = await Promise.all([
+      User.findById(id).lean(),
+      RefreshToken.find({ userId: id }).sort({ created_at: -1 }).limit(30).lean(),
+    ]);
+    if (!userDoc) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    return res.json({
+      user: formatAdminUser(userDoc),
+      tokenPolicy: {
+        accessTtl: '15m (httpOnly cookie)',
+        refreshTtl: '7d (httpOnly rotating cookie, SHA-256 hashed in MongoDB)',
+      },
+      sessions: tokens.map((t) => ({
+        id: String(t._id),
+        scope: t.scope,
+        tokenHashPreview: `${t.tokenHash.slice(0, 10)}...${t.tokenHash.slice(-6)}`,
+        userAgent: t.userAgent || 'Browser Session',
+        active: !t.revokedAt && t.expiresAt.getTime() > Date.now(),
+        createdAt: t.created_at,
+        expiresAt: t.expiresAt,
+        revokedAt: t.revokedAt,
+      })),
+    });
+  } catch (err) {
+    console.error('Admin user sessions error:', err.message);
+    return res.status(500).json({ error: 'Failed to load user token sessions.' });
+  }
+});
+
+router.post('/users/:id/revoke-sessions', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: 'Invalid user id.' });
+    }
+    const result = await RefreshToken.updateMany(
+      { userId: id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
+    return res.json({ revokedCount: result.modifiedCount || 0 });
+  } catch (err) {
+    console.error('Revoke user sessions error:', err.message);
+    return res.status(500).json({ error: 'Failed to revoke user sessions.' });
   }
 });
 
@@ -352,6 +627,7 @@ router.delete('/emotions/:id', async (req, res) => {
     }
     const deleted = await EmotionLog.findByIdAndDelete(id).lean();
     if (!deleted) return res.status(404).json({ error: 'Log not found.' });
+    await cacheDel('admin:overview');
     return res.json({ deletedId: id });
   } catch (err) {
     console.error('Admin delete emotion error:', err.message);
@@ -399,6 +675,7 @@ router.delete('/saved/:id', async (req, res) => {
     }
     const deleted = await SavedItem.findByIdAndDelete(id).lean();
     if (!deleted) return res.status(404).json({ error: 'Saved item not found.' });
+    await cacheDel('admin:overview');
     return res.json({ deletedId: id });
   } catch (err) {
     console.error('Admin delete saved item error:', err.message);
@@ -433,13 +710,9 @@ router.get('/ai-logs', async (_req, res) => {
   }
 });
 
-router.post('/recommendations/preview', async (req, res) => {
+router.post('/recommendations/preview', validateBody(previewSchema), async (req, res) => {
   try {
-    const mood = String(req.body?.mood || 'Sad');
-    const intent = req.body?.intent === 'lift' ? 'lift' : 'match';
-    const query = String(req.body?.query || '').trim();
-    const page = Math.max(1, Number(req.body?.page) || 1);
-
+    const { mood, intent, query, page } = req.body;
     const [movies, books] = await Promise.all([
       fetchMoviesForMood(mood, intent, { page, query }),
       fetchBooksForMood(mood, intent, { page, query }),

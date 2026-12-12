@@ -12,7 +12,10 @@
     "build:cf": "node scripts/build-cf.mjs",
     "build:frontend": "npm --prefix frontend run build",
     "build:admin": "npm --prefix admin run build",
-    "lint": "npm --prefix frontend run lint && npm --prefix admin run lint"
+    "lint": "npm --prefix frontend run lint && npm --prefix admin run lint",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

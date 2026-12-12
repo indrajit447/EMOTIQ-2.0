@@ -1,31 +1,48 @@
-const ADMIN_TOKEN_KEY = 'emotiq_super_admin_token';
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
-export function getAdminToken() {
-  return localStorage.getItem(ADMIN_TOKEN_KEY) || '';
-}
+let refreshPromise = null;
 
-export function setAdminToken(token) {
-  if (token) {
-    localStorage.setItem(ADMIN_TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
+async function refreshAdminSession() {
+  if (!refreshPromise) {
+    refreshPromise = fetch(`${API_BASE}/api/admin/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
+  return refreshPromise;
 }
 
-async function request(path, options = {}) {
-  const token = getAdminToken();
+const SKIP_REFRESH_PATHS = new Set([
+  '/api/admin/login',
+  '/api/admin/2fa/verify-login',
+  '/api/admin/refresh',
+]);
+
+async function request(path, options = {}, hasRetried = false) {
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+
+  if (res.status === 401 && !hasRetried && !SKIP_REFRESH_PATHS.has(path)) {
+    const refreshed = await refreshAdminSession();
+    if (refreshed) {
+      return request(path, options, true);
+    }
   }
 
-  const url = `${API_BASE}${path}`;
-  const res = await fetch(url, { ...options, headers });
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error(
@@ -46,6 +63,21 @@ async function request(path, options = {}) {
 export const adminApi = {
   login: (email, password) =>
     request('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  verify2faLogin: (code) =>
+    request('/api/admin/2fa/verify-login', { method: 'POST', body: JSON.stringify({ code }) }),
+  forgotPassword: (email) =>
+    request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (payload) =>
+    request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
+  logout: () => request('/api/admin/logout', { method: 'POST' }),
+  setup2fa: () => request('/api/admin/2fa/setup', { method: 'POST' }),
+  enable2fa: (code) =>
+    request('/api/admin/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+  disable2fa: (password, code) =>
+    request('/api/admin/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
   me: () => request('/api/admin/me'),
   getOverview: () => request('/api/admin/overview'),
 
@@ -59,6 +91,9 @@ export const adminApi = {
   updateUser: (id, payload) =>
     request(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteUser: (id) => request(`/api/admin/users/${id}`, { method: 'DELETE' }),
+  getUserSessions: (id) => request(`/api/admin/users/${id}/sessions`),
+  revokeUserSessions: (id) =>
+    request(`/api/admin/users/${id}/revoke-sessions`, { method: 'POST' }),
 
   getEmotions: (params = {}) => {
     const qs = new URLSearchParams();

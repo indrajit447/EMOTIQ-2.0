@@ -1,11 +1,20 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { AiMessage } from '../models/AiMessage.js';
 import { requireAuth } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
 import { generateAiSuggestions } from '../services/aiApi.js';
 import { fetchBooksForMood } from '../services/booksApi.js';
 import { fetchMoviesForMood } from '../services/moviesApi.js';
 
 const router = Router();
+
+const aiSuggestSchema = z.object({
+  mood: z.enum(['Happy', 'Calm', 'Sad', 'Stressed', 'Anxious', 'Motivated']).default('Calm'),
+  intent: z.enum(['match', 'lift']).default('match'),
+  confidence: z.coerce.number().min(0).max(1).default(0.85),
+  message: z.string().trim().max(1000).default(''),
+});
 
 function formatMessage(doc) {
   return {
@@ -41,12 +50,9 @@ router.delete('/history', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/suggest', requireAuth, async (req, res) => {
+router.post('/suggest', requireAuth, validateBody(aiSuggestSchema), async (req, res) => {
   try {
-    const mood = String(req.body?.mood || 'Calm').trim();
-    const intent = req.body?.intent === 'lift' ? 'lift' : 'match';
-    const confidence = Number(req.body?.confidence ?? 0.85);
-    const userMessage = String(req.body?.message || '').trim().slice(0, 1000);
+    const { mood, intent, confidence, message: userMessage } = req.body;
 
     const [moviesRes, booksRes, recentHistory] = await Promise.all([
       fetchMoviesForMood(mood, intent),

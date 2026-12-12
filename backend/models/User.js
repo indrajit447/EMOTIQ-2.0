@@ -7,6 +7,14 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ['user', 'superadmin'], default: 'user' },
     status: { type: String, enum: ['active', 'suspended'], default: 'active' },
+    emailVerified: { type: Boolean, default: false },
+    verificationTokenHash: { type: String, default: '' },
+    verificationExpires: { type: Date, default: null },
+    resetTokenHash: { type: String, default: '' },
+    resetExpires: { type: Date, default: null },
+    twoFactorEnabled: { type: Boolean, default: false },
+    twoFactorSecret: { type: String, default: '' },
+    twoFactorTempSecret: { type: String, default: '' },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );

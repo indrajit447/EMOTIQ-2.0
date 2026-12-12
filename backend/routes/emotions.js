@@ -1,11 +1,18 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { EmotionLog } from '../models/EmotionLog.js';
 import { requireAuth } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
 import { cacheDel } from '../db/redis.js';
 
 const router = Router();
-const VALID_MOODS = new Set(['Happy', 'Calm', 'Sad', 'Stressed', 'Anxious', 'Motivated']);
-const VALID_SOURCES = new Set(['camera', 'photo', 'manual']);
+
+const emotionSchema = z.object({
+  mood: z.enum(['Happy', 'Calm', 'Sad', 'Stressed', 'Anxious', 'Motivated']),
+  source: z.enum(['camera', 'photo', 'manual']).default('manual'),
+  confidence: z.coerce.number().min(0).max(1).default(1),
+  note: z.string().trim().max(1500).default(''),
+});
 
 function formatLog(doc) {
   return {
@@ -31,20 +38,9 @@ router.get('/', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/', requireAuth, async (req, res) => {
+router.post('/', requireAuth, validateBody(emotionSchema), async (req, res) => {
   try {
-    const mood = String(req.body?.mood || '').trim();
-    const source = VALID_SOURCES.has(req.body?.source) ? req.body.source : 'manual';
-    const rawConfidence = Number(req.body?.confidence);
-    const confidence = Number.isFinite(rawConfidence)
-      ? Math.max(0, Math.min(1, rawConfidence))
-      : 1.0;
-    const note = String(req.body?.note || '').trim().slice(0, 1500);
-
-    if (!VALID_MOODS.has(mood)) {
-      return res.status(400).json({ error: 'Invalid mood selected.' });
-    }
-
+    const { mood, source, confidence, note } = req.body;
     const created = await EmotionLog.create({
       userId: req.user.id,
       mood,

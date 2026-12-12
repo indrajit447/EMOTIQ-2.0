@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { adminApi, getAdminToken, setAdminToken } from './services/adminApi';
+import { adminApi } from './services/adminApi';
 import { AdminIcon } from './components/Icons';
 import { AdminLogin } from './components/AdminLogin';
+import { Security2FAModal } from './components/Security2FAModal';
 import { OverviewView } from './components/OverviewView';
 import { UsersView } from './components/UsersView';
 import { EmotionsView } from './components/EmotionsView';
@@ -12,8 +13,9 @@ const NAV_TABS = ['Overview', 'Users', 'Emotions', 'Content & API', 'AI Audit'];
 
 export default function App() {
   const [adminUser, setAdminUser] = useState(null);
-  const [checkingAuth, setCheckingAuth] = useState(() => Boolean(getAdminToken()));
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState('Overview');
+  const [show2faModal, setShow2faModal] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
 
@@ -42,7 +44,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!getAdminToken()) return;
     let cancelled = false;
     adminApi
       .me()
@@ -50,10 +51,7 @@ export default function App() {
         if (!cancelled) setAdminUser(res.user);
       })
       .catch(() => {
-        if (!cancelled) {
-          setAdminToken('');
-          setAdminUser(null);
-        }
+        if (!cancelled) setAdminUser(null);
       })
       .finally(() => {
         if (!cancelled) setCheckingAuth(false);
@@ -204,8 +202,12 @@ export default function App() {
     }
   }
 
-  function handleLogout() {
-    setAdminToken('');
+  async function handleLogout() {
+    try {
+      await adminApi.logout();
+    } catch {
+      // Ignore network errors on logout
+    }
     setAdminUser(null);
   }
 
@@ -261,7 +263,7 @@ export default function App() {
         <div className="sidebar-footer">
           <div className="env-card">
             <span className="chip chip-emerald">MongoDB Live</span>
-            <small>Connected to backend :4000</small>
+            <small>httpOnly Cookie Auth</small>
           </div>
 
           <div className="admin-profile">
@@ -286,6 +288,15 @@ export default function App() {
             <span className="crumb">Console / {activeTab}</span>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className={`btn btn-xs ${
+                adminUser.twoFactorEnabled ? 'chip-emerald twofa-btn' : 'btn-primary'
+              }`}
+              onClick={() => setShow2faModal(true)}
+            >
+              {adminUser.twoFactorEnabled ? '🔒 2FA Active' : '⚠ Enable 2FA'}
+            </button>
             <button type="button" className="btn btn-ghost" onClick={handleRefreshCurrent}>
               ↻ Refresh Data
             </button>
@@ -322,6 +333,8 @@ export default function App() {
               onChangeFilters={setUserFilters}
               onUpdateUser={handleUpdateUser}
               onDeleteUser={handleDeleteUser}
+              notify={notify}
+              onRefreshUsers={() => loadUsers(userFilters)}
             />
           )}
 
@@ -362,6 +375,15 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {show2faModal && (
+        <Security2FAModal
+          adminUser={adminUser}
+          onUpdated={setAdminUser}
+          onClose={() => setShow2faModal(false)}
+          notify={notify}
+        />
+      )}
 
       {toast && (
         <div className={`toast toast-${toast.type}`} onClick={() => setToast(null)} role="status">
