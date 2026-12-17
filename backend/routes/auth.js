@@ -15,7 +15,7 @@ import { validateBody } from '../middleware/validate.js';
 import { sendPasswordResetEmail } from '../services/mailer.js';
 
 const router = Router();
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = 10;
 
 const strongPassword = z
   .string()

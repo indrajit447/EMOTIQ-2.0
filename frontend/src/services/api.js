@@ -32,16 +32,25 @@ async function request(path, options = {}, hasRetried = false) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const fetchOpts = {
     ...options,
     headers,
     credentials: 'include',
-  });
+  };
+  if (!fetchOpts.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+    fetchOpts.signal = AbortSignal.timeout(15000);
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, fetchOpts);
 
   if (res.status === 401 && !hasRetried && !SKIP_REFRESH_PATHS.has(path)) {
-    const refreshed = await refreshSession();
-    if (refreshed) {
-      return request(path, options, true);
+    const cloned = res.clone();
+    const errPayload = await cloned.json().catch(() => null);
+    if (!errPayload || errPayload.canRefresh !== false) {
+      const refreshed = await refreshSession();
+      if (refreshed) {
+        return request(path, options, true);
+      }
     }
   }
 

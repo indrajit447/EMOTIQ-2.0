@@ -228,7 +228,7 @@ export function AuthGate() {
               : mode === 'login'
                 ? 'Log In & Open Camera Scanner →'
                 : mode === 'register'
-                  ? 'Sign Up & Start →'
+                  ? 'Create Account & Start →'
                   : mode === 'forgot'
                     ? 'Send 6-Digit Reset Code →'
                     : 'Update Password →'}
@@ -249,8 +249,8 @@ export function AuthGate() {
         </div>
 
         <div className="auth-flow-note">
-          <strong>3-Step Experience:</strong>
-          <span>1. Login → 2. Camera Emotion Scan → 3. AI, Movies &amp; Book Lists</span>
+          <strong>Getting Started:</strong>
+          <span>1. Sign Up / Log In → 2. Face Scan → 3. Movies, Books &amp; AI</span>
         </div>
       </div>
     </div>

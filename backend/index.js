@@ -9,6 +9,7 @@ import mongoose from 'mongoose';
 import { connectMongo } from './db/connect.js';
 import { connectRedis, getCacheStats } from './db/redis.js';
 import { ensureSuperAdmin } from './db/seedAdmin.js';
+import { requireAuth } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import authRoutes from './routes/auth.js';
 import emotionRoutes from './routes/emotions.js';
@@ -61,10 +62,10 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.use('/api/auth', authLimiter, authRoutes);
-app.use('/api/emotions', emotionRoutes);
-app.use('/api/recommendations', recommendationRoutes);
-app.use('/api/saved', savedRoutes);
-app.use('/api/ai', aiLimiter, aiRoutes);
+app.use('/api/emotions', requireAuth, emotionRoutes);
+app.use('/api/recommendations', requireAuth, recommendationRoutes);
+app.use('/api/saved', requireAuth, savedRoutes);
+app.use('/api/ai', aiLimiter, requireAuth, aiRoutes);
 app.use('/api/admin', adminRoutes);
 
 async function start() {
@@ -81,7 +82,7 @@ async function start() {
 
   await connectRedis();
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, () => {
     console.log(`EMOTIQ API server listening on http://localhost:${PORT}`);
   });
 }

@@ -119,14 +119,15 @@ function extractToken(req, cookieName) {
  */
 export function requireAuth(req, res, next) {
   const token = extractToken(req, COOKIE_NAMES.userAccess);
+  const canRefresh = Boolean(req.cookies?.[COOKIE_NAMES.userRefresh]);
   if (!token) {
-    return res.status(401).json({ error: 'Authentication required. Please log in.' });
+    return res.status(401).json({ error: 'Authentication required. Please log in.', canRefresh });
   }
   try {
     req.user = jwt.verify(token, getSecret());
     return next();
   } catch {
-    return res.status(401).json({ error: 'Session expired. Refreshing...' });
+    return res.status(401).json({ error: 'Session expired. Refreshing...', canRefresh });
   }
 }
 

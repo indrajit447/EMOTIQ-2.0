@@ -1,8 +1,14 @@
 {
   "name": "emotiq-2-0",
+  "main": "worker/index.js",
   "compatibility_date": "2025-01-01",
+  "vars": {
+    "API_ORIGIN": "https://emotiq-2-0.onrender.com"
+  },
   "assets": {
     "directory": "./dist-cf",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   }
 }

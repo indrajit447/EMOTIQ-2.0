@@ -33,10 +33,12 @@ function App() {
   const { toast, showToast, dismissToast } = useToast();
 
   const [active, setActive] = useState('Scan & Discover');
-  const [mood, setMood] = useState('Calm');
+  const [mood, setMood] = useState(() => localStorage.getItem('emotiq_last_mood') || 'Calm');
   const [moodMeta, setMoodMeta] = useState({ source: 'manual', confidence: 1.0 });
   const [hasScanned, setHasScanned] = useState(false);
-  const [intent, setIntent] = useState('match');
+  const [intent, setIntent] = useState(() =>
+    getDefaultIntentForMood(localStorage.getItem('emotiq_last_mood') || 'Calm')
+  );
   const [recPage, setRecPage] = useState(1);
   const [recQuery, setRecQuery] = useState('');
 
@@ -71,27 +73,37 @@ function App() {
     if (!user) return;
     let cancelled = false;
 
+    const cachedMood = localStorage.getItem('emotiq_last_mood') || 'Calm';
+    const cachedIntent = getDefaultIntentForMood(cachedMood);
+
     Promise.all([
       api.getEmotions().catch(() => ({ logs: [] })),
       api.getSaved().catch(() => ({ items: [] })),
       api.getAiHistory().catch(() => ({ messages: [] })),
-    ]).then(([emotionsRes, savedRes, aiRes]) => {
+      api.getRecommendations(cachedMood, cachedIntent, 1, '').catch(() => null),
+    ]).then(([emotionsRes, savedRes, aiRes, recRes]) => {
       if (cancelled) return;
       const logs = emotionsRes.logs || [];
       setHistory(logs);
       setSavedItems(savedRes.items || []);
       setAiMessages(aiRes.messages || []);
+      if (recRes) {
+        setRecommendations(recRes);
+      }
 
       const latest = logs[0];
       const latestMood = latest?.mood || 'Calm';
       const initialIntent = getDefaultIntentForMood(latestMood);
-      setMood(latestMood);
-      setIntent(initialIntent);
+      localStorage.setItem('emotiq_last_mood', latestMood);
       if (latest && (latest.source === 'camera' || latest.source === 'photo')) {
         setHasScanned(true);
       }
-      setRecPage(1);
-      loadRecommendations(latestMood, initialIntent, 1, '');
+      if (!recRes || latestMood !== cachedMood || initialIntent !== cachedIntent) {
+        setMood(latestMood);
+        setIntent(initialIntent);
+        setRecPage(1);
+        loadRecommendations(latestMood, initialIntent, 1, '');
+      }
     });
 
     return () => {
@@ -102,6 +114,7 @@ function App() {
   const handleApplyScannedMood = useCallback(
     async ({ mood: detectedMood, source, confidence, recommendedIntent, isAuto }) => {
       const nextIntent = recommendedIntent || getDefaultIntentForMood(detectedMood);
+      localStorage.setItem('emotiq_last_mood', detectedMood);
       setMood(detectedMood);
       setIntent(nextIntent);
       setMoodMeta({ source, confidence });
