@@ -9,12 +9,21 @@ export function UsersView({
   onChangeFilters,
   onUpdateUser,
   onDeleteUser,
+  onViewUser,
   notify,
   onRefreshUsers,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [sessionModal, setSessionModal] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [lookupId, setLookupId] = useState('');
+
+  function handleLookupSubmit(e) {
+    e.preventDefault();
+    const trimmed = lookupId.trim();
+    if (!trimmed) return;
+    onViewUser?.(trimmed);
+  }
 
   async function openSessions(user) {
     setSessionLoading(true);
@@ -52,12 +61,24 @@ export function UsersView({
           </div>
 
           <div className="toolbar-row">
+            <form className="lookup-form" onSubmit={handleLookupSubmit}>
+              <input
+                type="text"
+                className="control-input lookup-input"
+                value={lookupId}
+                onChange={(e) => setLookupId(e.target.value)}
+                placeholder="View by ObjectId (24 hex)..."
+              />
+              <button type="submit" className="btn btn-xs btn-primary">
+                Open ID
+              </button>
+            </form>
             <input
               type="search"
               className="control-input"
               value={filters.search}
               onChange={(e) => onChangeFilters({ ...filters, search: e.target.value })}
-              placeholder="Search name or email..."
+              placeholder="Search name, email, or ObjectId..."
             />
             <select
               className="control-select"
@@ -123,23 +144,29 @@ export function UsersView({
                               {u.name} {isSelf && <span className="you-tag">(You)</span>}
                             </strong>
                             <small>{u.email}</small>
+                            <button
+                              type="button"
+                              className="id-pill-btn"
+                              title="Open user details"
+                              onClick={() => onViewUser?.(u.id)}
+                            >
+                              {u.id}
+                            </button>
                           </div>
                         </div>
                       </td>
                       <td>
                         <span
-                          className={`chip ${
-                            u.role === 'superadmin' ? 'chip-indigo' : 'chip-slate'
-                          }`}
+                          className={`chip ${u.role === 'superadmin' ? 'chip-indigo' : 'chip-slate'
+                            }`}
                         >
                           {u.role}
                         </span>
                       </td>
                       <td>
                         <span
-                          className={`chip ${
-                            u.status === 'suspended' ? 'chip-rose' : 'chip-emerald'
-                          }`}
+                          className={`chip ${u.status === 'suspended' ? 'chip-rose' : 'chip-emerald'
+                            }`}
                         >
                           {u.status}
                         </span>
@@ -155,6 +182,13 @@ export function UsersView({
                       </td>
                       <td className="align-right">
                         <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            onClick={() => onViewUser?.(u.id)}
+                          >
+                            View
+                          </button>
                           <button
                             type="button"
                             className="btn btn-xs btn-ghost"

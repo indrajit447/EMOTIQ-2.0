@@ -88,6 +88,7 @@ export const adminApi = {
     if (params.status) qs.set('status', params.status);
     return request(`/api/admin/users?${qs.toString()}`);
   },
+  getUserById: (id) => request(`/api/admin/users/${encodeURIComponent(id)}`),
   updateUser: (id, payload) =>
     request(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteUser: (id) => request(`/api/admin/users/${id}`, { method: 'DELETE' }),

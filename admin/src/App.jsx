@@ -5,16 +5,39 @@ import { AdminLogin } from './components/AdminLogin';
 import { Security2FAModal } from './components/Security2FAModal';
 import { OverviewView } from './components/OverviewView';
 import { UsersView } from './components/UsersView';
+import { UserDetailView } from './components/UserDetailView';
 import { EmotionsView } from './components/EmotionsView';
 import { ContentView } from './components/ContentView';
 import { AiLogsView } from './components/AiLogsView';
 
 const NAV_TABS = ['Overview', 'Users', 'Emotions', 'Content & API', 'AI Audit'];
 
+function getBasePrefix() {
+  const raw = import.meta.env.BASE_URL || '/';
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+function parseUserIdFromLocation() {
+  const base = getBasePrefix();
+  const pathname = window.location.pathname || '/';
+  const relative = pathname.startsWith(base) ? pathname.slice(base.length) : pathname.replace(/^\/+/, '');
+  const match = relative.match(/^users\/([^/?#]+)\/?$/i);
+  if (match) {
+    return decodeURIComponent(match[1]);
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get('userId') || '';
+}
+
 export default function App() {
+  const initialRouteUserId = parseUserIdFromLocation();
   const [adminUser, setAdminUser] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState('Overview');
+  const [activeTab, setActiveTab] = useState(initialRouteUserId ? 'Users' : 'Overview');
+  const [selectedUserId, setSelectedUserId] = useState(initialRouteUserId);
+  const [userDetail, setUserDetail] = useState(null);
+  const [userDetailLoading, setUserDetailLoading] = useState(false);
+  const [userDetailError, setUserDetailError] = useState('');
   const [show2faModal, setShow2faModal] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
@@ -88,6 +111,60 @@ export default function App() {
     [notify]
   );
 
+  const loadUserDetail = useCallback(async (id) => {
+    if (!id) return;
+    setUserDetailLoading(true);
+    setUserDetailError('');
+    try {
+      const res = await adminApi.getUserById(id);
+      setUserDetail(res);
+    } catch (err) {
+      setUserDetail(null);
+      setUserDetailError(err.message || 'Could not load user.');
+    } finally {
+      setUserDetailLoading(false);
+    }
+  }, []);
+
+  const navigateToUser = useCallback((id) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return;
+    const base = getBasePrefix();
+    const targetPath = `${base}users/${encodeURIComponent(cleanId)}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ userId: cleanId }, '', targetPath);
+    }
+    setActiveTab('Users');
+    setSelectedUserId(cleanId);
+  }, []);
+
+  const navigateToTab = useCallback((tab) => {
+    const base = getBasePrefix();
+    if (window.location.pathname !== base) {
+      window.history.pushState({}, '', base);
+    }
+    setSelectedUserId('');
+    setUserDetail(null);
+    setUserDetailError('');
+    setActiveTab(tab);
+  }, []);
+
+  useEffect(() => {
+    function handlePopState() {
+      const routeUserId = parseUserIdFromLocation();
+      if (routeUserId) {
+        setActiveTab('Users');
+        setSelectedUserId(routeUserId);
+      } else {
+        setSelectedUserId('');
+        setUserDetail(null);
+        setUserDetailError('');
+      }
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const loadEmotions = useCallback(
     async (filters) => {
       setEmotionsLoading(true);
@@ -137,7 +214,8 @@ export default function App() {
     const task = Promise.resolve().then(() => {
       if (cancelled) return;
       if (activeTab === 'Overview') loadOverview();
-      if (activeTab === 'Users') loadUsers(userFilters);
+      if (activeTab === 'Users' && selectedUserId) loadUserDetail(selectedUserId);
+      if (activeTab === 'Users' && !selectedUserId) loadUsers(userFilters);
       if (activeTab === 'Emotions') loadEmotions(emotionFilters);
       if (activeTab === 'Content & API') loadSaved(savedTypeFilter);
       if (activeTab === 'AI Audit') loadAiLogs();
@@ -150,11 +228,13 @@ export default function App() {
   }, [
     adminUser,
     activeTab,
+    selectedUserId,
     userFilters,
     emotionFilters,
     savedTypeFilter,
     loadOverview,
     loadUsers,
+    loadUserDetail,
     loadEmotions,
     loadSaved,
     loadAiLogs,
@@ -164,6 +244,9 @@ export default function App() {
     try {
       const res = await adminApi.updateUser(id, payload);
       setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...res.user } : u)));
+      setUserDetail((prev) =>
+        prev?.user?.id === id ? { ...prev, user: { ...prev.user, ...res.user } } : prev
+      );
       notify('User permissions updated.', 'success');
       loadOverview();
     } catch (err) {
@@ -213,7 +296,8 @@ export default function App() {
 
   function handleRefreshCurrent() {
     if (activeTab === 'Overview') loadOverview();
-    if (activeTab === 'Users') loadUsers(userFilters);
+    if (activeTab === 'Users' && selectedUserId) loadUserDetail(selectedUserId);
+    if (activeTab === 'Users' && !selectedUserId) loadUsers(userFilters);
     if (activeTab === 'Emotions') loadEmotions(emotionFilters);
     if (activeTab === 'Content & API') loadSaved(savedTypeFilter);
     if (activeTab === 'AI Audit') loadAiLogs();
@@ -252,7 +336,7 @@ export default function App() {
               key={tab}
               type="button"
               className={`nav-link ${activeTab === tab ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => navigateToTab(tab)}
             >
               <AdminIcon name={tab} size={17} />
               <span>{tab}</span>
@@ -285,7 +369,10 @@ export default function App() {
         <header className="admin-topbar">
           <div className="topbar-left">
             <span className="mobile-logo">✦ EMOTIQ ADMIN</span>
-            <span className="crumb">Console / {activeTab}</span>
+            <span className="crumb">
+              Console / {activeTab}
+              {activeTab === 'Users' && selectedUserId ? ` / ${selectedUserId}` : ''}
+            </span>
           </div>
           <div className="topbar-right">
             <button
@@ -315,16 +402,39 @@ export default function App() {
             <span className="role-banner">SUPER ADMIN PRIVILEGE</span>
           </div>
 
+          <div className="page-head">
+            <div>
+              <span className="eyebrow">PLATFORM OPERATIONS</span>
+              <h1>{activeTab === 'Users' && selectedUserId ? 'User Profile' : activeTab}</h1>
+            </div>
+            <span className="role-banner">SUPER ADMIN PRIVILEGE</span>
+          </div>
+
           {activeTab === 'Overview' && (
             <OverviewView
               data={overview}
               loading={overviewLoading}
               onRefresh={loadOverview}
-              onNavigate={setActiveTab}
+              onNavigate={navigateToTab}
             />
           )}
 
-          {activeTab === 'Users' && (
+          {activeTab === 'Users' && selectedUserId && (
+            <UserDetailView
+              objectId={selectedUserId}
+              detail={userDetail}
+              loading={userDetailLoading}
+              error={userDetailError}
+              currentAdminId={adminUser.id}
+              onBack={() => navigateToTab('Users')}
+              onRefresh={() => loadUserDetail(selectedUserId)}
+              onUpdateUser={handleUpdateUser}
+              onDeleteUser={handleDeleteUser}
+              notify={notify}
+            />
+          )}
+
+          {activeTab === 'Users' && !selectedUserId && (
             <UsersView
               users={users}
               loading={usersLoading}
@@ -333,6 +443,7 @@ export default function App() {
               onChangeFilters={setUserFilters}
               onUpdateUser={handleUpdateUser}
               onDeleteUser={handleDeleteUser}
+              onViewUser={navigateToUser}
               notify={notify}
               onRefreshUsers={() => loadUsers(userFilters)}
             />
@@ -368,7 +479,7 @@ export default function App() {
             key={tab}
             type="button"
             className={`mobile-tab ${activeTab === tab ? 'active' : ''}`}
-            onClick={() => setActiveTab(tab)}
+            onClick={() => navigateToTab(tab)}
           >
             <AdminIcon name={tab} size={18} />
             <span>{tab.split(' ')[0]}</span>

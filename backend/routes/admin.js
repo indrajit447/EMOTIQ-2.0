@@ -425,6 +425,9 @@ router.get('/users', async (req, res) => {
         { name: { $regex: search, $options: 'i' } },
         { email: { $regex: search, $options: 'i' } },
       ];
+      if (mongoose.Types.ObjectId.isValid(search)) {
+        filter.$or.push({ _id: search });
+      }
     }
     if (role === 'user' || role === 'superadmin') filter.role = role;
     if (status === 'active' || status === 'suspended') filter.status = status;
@@ -474,6 +477,95 @@ router.get('/users', async (req, res) => {
   } catch (err) {
     console.error('Admin users error:', err.message);
     return res.status(500).json({ error: 'Failed to load users.' });
+  }
+});
+
+router.get('/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: 'Invalid user ObjectId.' });
+    }
+
+    const [
+      userDoc,
+      emotionCount,
+      savedCount,
+      aiCount,
+      emotions,
+      savedItems,
+      aiMessages,
+      tokens,
+    ] = await Promise.all([
+      User.findById(id).lean(),
+      EmotionLog.countDocuments({ userId: id }),
+      SavedItem.countDocuments({ userId: id }),
+      AiMessage.countDocuments({ userId: id }),
+      EmotionLog.find({ userId: id }).sort({ created_at: -1 }).limit(15).lean(),
+      SavedItem.find({ userId: id }).sort({ created_at: -1 }).limit(15).lean(),
+      AiMessage.find({ userId: id }).sort({ created_at: -1 }).limit(15).lean(),
+      RefreshToken.find({ userId: id }).sort({ created_at: -1 }).limit(20).lean(),
+    ]);
+
+    if (!userDoc) {
+      return res.status(404).json({ error: 'User not found for that ObjectId.' });
+    }
+
+    const now = Date.now();
+    const sessions = tokens.map((t) => ({
+      id: String(t._id),
+      scope: t.scope,
+      tokenHashPreview: `${t.tokenHash.slice(0, 10)}...${t.tokenHash.slice(-6)}`,
+      userAgent: t.userAgent || 'Browser Session',
+      active: !t.revokedAt && t.expiresAt.getTime() > now,
+      createdAt: t.created_at,
+      expiresAt: t.expiresAt,
+      revokedAt: t.revokedAt,
+    }));
+
+    const latestEmotion = emotions[0];
+    const activeSessions = sessions.filter((s) => s.active).length;
+
+    return res.json({
+      user: {
+        ...formatAdminUser(userDoc, {
+          emotionCount,
+          savedCount,
+          aiCount,
+          lastMood: latestEmotion?.mood || null,
+          lastActive: latestEmotion?.created_at || userDoc.created_at,
+        }),
+        updated_at: userDoc.updated_at,
+        activeSessions,
+      },
+      emotions: emotions.map((e) => ({
+        id: String(e._id),
+        mood: e.mood,
+        source: e.source,
+        confidence: e.confidence,
+        note: e.note || '',
+        created_at: e.created_at,
+      })),
+      savedItems: savedItems.map((s) => ({
+        id: String(s._id),
+        itemType: s.item_type,
+        title: s.title,
+        subtitle: s.subtitle || '',
+        moodTag: s.mood_tag || '',
+        created_at: s.created_at,
+      })),
+      aiMessages: aiMessages.map((m) => ({
+        id: String(m._id),
+        role: m.role,
+        mood: m.mood || '',
+        content: m.content,
+        created_at: m.created_at,
+      })),
+      sessions,
+    });
+  } catch (err) {
+    console.error('Admin user detail error:', err.message);
+    return res.status(500).json({ error: 'Failed to load user details.' });
   }
 });
 
