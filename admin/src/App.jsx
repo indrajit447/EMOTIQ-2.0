@@ -12,29 +12,51 @@ import { AiLogsView } from './components/AiLogsView';
 
 const NAV_TABS = ['Overview', 'Users', 'Emotions', 'Content & API', 'AI Audit'];
 
+const TAB_SLUGS = {
+  Overview: '',
+  Users: 'users',
+  Emotions: 'emotions',
+  'Content & API': 'content',
+  'AI Audit': 'ai-audit',
+};
+
 function getBasePrefix() {
   const raw = import.meta.env.BASE_URL || '/';
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
-function parseUserIdFromLocation() {
+function parseRouteFromLocation() {
   const base = getBasePrefix();
   const pathname = window.location.pathname || '/';
-  const relative = pathname.startsWith(base) ? pathname.slice(base.length) : pathname.replace(/^\/+/, '');
-  const match = relative.match(/^users\/([^/?#]+)\/?$/i);
-  if (match) {
-    return decodeURIComponent(match[1]);
+  let relative = pathname.startsWith(base) ? pathname.slice(base.length) : pathname.replace(/^\/+/, '');
+  if (base === '/' && (relative === 'admin' || relative.startsWith('admin/'))) {
+    relative = relative.slice('admin'.length).replace(/^\/+/, '');
   }
+  const cleanRel = relative.replace(/^\/+|\/+$/g, '');
+
+  const userMatch = cleanRel.match(/^users\/([^/?#]+)$/i);
+  if (userMatch) {
+    return { tab: 'Users', userId: decodeURIComponent(userMatch[1]) };
+  }
+  if (cleanRel === 'users') return { tab: 'Users', userId: '' };
+  if (cleanRel === 'emotions') return { tab: 'Emotions', userId: '' };
+  if (cleanRel === 'content') return { tab: 'Content & API', userId: '' };
+  if (cleanRel === 'ai-audit') return { tab: 'AI Audit', userId: '' };
+
   const params = new URLSearchParams(window.location.search);
-  return params.get('userId') || '';
+  const queryUserId = params.get('userId') || '';
+  if (queryUserId) {
+    return { tab: 'Users', userId: queryUserId };
+  }
+  return { tab: 'Overview', userId: '' };
 }
 
 export default function App() {
-  const initialRouteUserId = parseUserIdFromLocation();
+  const initialRoute = parseRouteFromLocation();
   const [adminUser, setAdminUser] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState(initialRouteUserId ? 'Users' : 'Overview');
-  const [selectedUserId, setSelectedUserId] = useState(initialRouteUserId);
+  const [activeTab, setActiveTab] = useState(initialRoute.tab);
+  const [selectedUserId, setSelectedUserId] = useState(initialRoute.userId);
   const [userDetail, setUserDetail] = useState(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
   const [userDetailError, setUserDetailError] = useState('');
@@ -140,8 +162,10 @@ export default function App() {
 
   const navigateToTab = useCallback((tab) => {
     const base = getBasePrefix();
-    if (window.location.pathname !== base) {
-      window.history.pushState({}, '', base);
+    const slug = TAB_SLUGS[tab] || '';
+    const targetPath = slug ? `${base}${slug}` : base;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ tab }, '', targetPath);
     }
     setSelectedUserId('');
     setUserDetail(null);
@@ -151,12 +175,10 @@ export default function App() {
 
   useEffect(() => {
     function handlePopState() {
-      const routeUserId = parseUserIdFromLocation();
-      if (routeUserId) {
-        setActiveTab('Users');
-        setSelectedUserId(routeUserId);
-      } else {
-        setSelectedUserId('');
+      const next = parseRouteFromLocation();
+      setActiveTab(next.tab);
+      setSelectedUserId(next.userId);
+      if (!next.userId) {
         setUserDetail(null);
         setUserDetailError('');
       }
