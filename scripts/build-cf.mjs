@@ -9,9 +9,9 @@ const frontendDir = path.join(rootDir, 'frontend');
 const adminDir = path.join(rootDir, 'admin');
 const distCfDir = path.join(rootDir, 'dist-cf');
 
-function run(cmd, cwd = rootDir) {
+function run(cmd, cwd = rootDir, env = process.env) {
   console.log(`\n> ${cmd}`);
-  execSync(cmd, { cwd, stdio: 'inherit' });
+  execSync(cmd, { cwd, stdio: 'inherit', env });
 }
 
 // Install subproject dependencies if Cloudflare only ran `npm install` at root
@@ -22,9 +22,12 @@ if (!fs.existsSync(path.join(adminDir, 'node_modules'))) {
   run('npm --prefix admin install');
 }
 
+// Force relative /api/* URLs so Cloudflare Worker (worker/index.js) proxies same-origin cookies
+const sameOriginEnv = { ...process.env, VITE_API_URL: '' };
+
 // Build user frontend (at /) and Super Admin console (at /admin/)
-run('npm run build', frontendDir);
-run('npm run build -- --base=/admin/', adminDir);
+run('npm run build', frontendDir, sameOriginEnv);
+run('npm run build -- --base=/admin/', adminDir, sameOriginEnv);
 
 // Assemble combined dist-cf/ output
 fs.rmSync(distCfDir, { recursive: true, force: true });
