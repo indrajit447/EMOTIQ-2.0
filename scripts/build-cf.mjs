@@ -14,12 +14,12 @@ function run(cmd, cwd = rootDir, env = process.env) {
   execSync(cmd, { cwd, stdio: 'inherit', env });
 }
 
-// Install subproject dependencies if Cloudflare only ran `npm install` at root
-if (!fs.existsSync(path.join(frontendDir, 'node_modules'))) {
-  run('npm --prefix frontend install');
+// Install subproject dependencies (including devDependencies like vite) if missing
+if (!fs.existsSync(path.join(frontendDir, 'node_modules', '.bin', 'vite'))) {
+  run('npm --prefix frontend install --include=dev');
 }
-if (!fs.existsSync(path.join(adminDir, 'node_modules'))) {
-  run('npm --prefix admin install');
+if (!fs.existsSync(path.join(adminDir, 'node_modules', '.bin', 'vite'))) {
+  run('npm --prefix admin install --include=dev');
 }
 
 // Force relative /api/* URLs so Cloudflare Worker (worker/index.js) proxies same-origin cookies
